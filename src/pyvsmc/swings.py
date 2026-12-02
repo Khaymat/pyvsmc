@@ -285,3 +285,28 @@ def swings_polars(
             pl.Series("swing_low_price", res.swing_low_price),
         ]
     )
+
+
+def resolve_confirm_lag(confirm_lag: int | None, window_size: int, injected: bool) -> int:
+    """Bars between a swing bar and the bar at which it is confirmed.
+
+    A fractal swing at bar ``s`` needs ``window_size`` bars to its right, so it
+    is only known at the close of bar ``s + window_size``. Internally detected
+    swings therefore default to ``window_size``. Injected masks default to ``0``
+    (the caller is assumed to pass masks that are already causal, or to set
+    ``confirm_lag`` explicitly).
+    """
+    if confirm_lag is None:
+        return 0 if injected else window_size
+    if confirm_lag < 0:
+        raise ValueError(f"confirm_lag must be >= 0, got {confirm_lag}")
+    return int(confirm_lag)
+
+
+def shift_forward(arr: npt.NDArray[np.float64], k: int) -> npt.NDArray[np.float64]:
+    """Shift ``arr`` right by ``k`` bars, filling the head with NaN."""
+    n = arr.shape[0]
+    out = np.full(n, np.nan, dtype=np.float64)
+    if k < n:
+        out[k:] = arr[: n - k]
+    return out

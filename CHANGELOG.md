@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Look-ahead bias (breaking for results):** a fractal swing at bar `s` needs `window_size` bars to its right, so it is only confirmed at bar `s + window_size`. `detect_structure`, `detect_zones` and `detect_liquidity` (EQH/EQL) used swings after a 1-bar shift, leaking up to `window_size - 1` future bars into BOS/CHOCH, trend, dealing range/OTE, EQH/EQL and (via BOS) order blocks. Swings are now usable from bar `s + max(1, confirm_lag)`. With `window_size=1` results are unchanged; with larger windows signals appear later, as they would in live trading.
+
+### Added
+
+- `confirm_lag` parameter on `detect_structure`, `detect_zones`, `detect_liquidity`. Defaults to `window_size` for internally detected swings and `0` for injected `swing_high`/`swing_low` masks (legacy behaviour; set it to your swing window if your masks are raw fractal swings).
+- EQH/EQL flags are placed on the confirmation bar of the later swing instead of the swing bar itself.
+- `tests/test_causality.py`: output at bar `t` must be identical whether or not bars after `t` exist.
+
 ## [0.3.7] - 2026-08-24
 
 ### Fixed

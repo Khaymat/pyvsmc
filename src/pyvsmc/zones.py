@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
-from .swings import detect_swings
+from .swings import detect_swings, resolve_confirm_lag, shift_forward
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +72,7 @@ def detect_zones(
     tie: str = "all",
     swing_high: npt.NDArray[np.bool_] | None = None,
     swing_low: npt.NDArray[np.bool_] | None = None,
+    confirm_lag: int | None = None,
 ) -> ZoneResult:
     """Detect premium/discount zones — vectorized.
 
@@ -85,6 +86,9 @@ def detect_zones(
         tie: Passed to ``detect_swings`` when swings computed internally.
         swing_high: Optional precomputed swing_high mask.
         swing_low: Optional precomputed swing_low mask.
+        confirm_lag: Bars before a swing is usable. Defaults to ``window_size``
+            for internal swings, ``0`` for injected masks (see
+            :func:`pyvsmc.detect_structure`).
 
     Returns:
         ZoneResult
@@ -117,8 +121,10 @@ def detect_zones(
         sh = _ffill_last_swing(swings.swing_high, h)
         sl = _ffill_last_swing(swings.swing_low, lo)
     # shift by 1
-    rh = np.empty(n, dtype=np.float64); rh[0]=np.nan; rh[1:]=sh[:-1] if n>1 else []
-    rl = np.empty(n, dtype=np.float64); rl[0]=np.nan; rl[1:]=sl[:-1] if n>1 else []
+    # A swing at s is only confirmed at bar s + lag, so shift by max(1, lag).
+    shift = max(1, resolve_confirm_lag(confirm_lag, window_size, injected=sh_inj is not None))
+    rh = shift_forward(sh, shift)
+    rl = shift_forward(sl, shift)
     valid = ~np.isnan(rh) & ~np.isnan(rl) & ~np.isnan(cl) & (rh > rl)
     eq = np.full(n, np.nan, dtype=np.float64)
     eq[valid] = (rh[valid] + rl[valid]) / 2.0
