@@ -25,7 +25,7 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
-from .swings import detect_swings
+from .swings import detect_swings, resolve_confirm_lag, shift_forward
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +112,7 @@ def detect_structure(
     swing_low: npt.NDArray[np.bool_] | None = None,
     break_mode: Literal["close", "wick", "both"] = "close",
     tie: str = "all",
+    confirm_lag: int | None = None,
 ) -> StructureResult:
     """Detect BOS and CHOCH — fully vectorized.
 
@@ -142,6 +143,11 @@ def detect_structure(
         break_mode: How to define a break — ``"close"``, ``"wick"``, ``"both"``.
         tie: Passed to ``detect_swings`` when swings are computed internally.
             Ignored if ``swing_high``/``swing_low`` are supplied.
+        confirm_lag: Bars after a swing bar before the swing may be used.
+            Defaults to ``window_size`` for internally detected swings (a
+            fractal swing needs ``window_size`` bars to its right, so using it
+            earlier leaks future data) and ``0`` for injected masks. A swing at
+            bar ``s`` is usable from bar ``s + max(1, confirm_lag)`` onward.
 
     Returns:
         :class:`StructureResult` with BOS/CHOCH masks and trend.
@@ -201,13 +207,11 @@ def detect_structure(
 
     # To avoid look-ahead / self-trigger, shift by 1 so that at index i
     # we compare against the last swing *strictly before* i.
-    last_sh_before = np.empty(n, dtype=np.float64)
-    last_sh_before[0] = np.nan
-    last_sh_before[1:] = last_sh_price_ff[:-1]
-
-    last_sl_before = np.empty(n, dtype=np.float64)
-    last_sl_before[0] = np.nan
-    last_sl_before[1:] = last_sl_price_ff[:-1]
+    # A swing at s is only confirmed at bar s + lag, so shift by max(1, lag).
+    lag = resolve_confirm_lag(confirm_lag, window_size, injected=swing_high is not None)
+    shift = max(1, lag)
+    last_sh_before = shift_forward(last_sh_price_ff, shift)
+    last_sl_before = shift_forward(last_sl_price_ff, shift)
 
     # Also need to know if a swing level is valid (not NaN)
     valid_sh = ~np.isnan(last_sh_before)

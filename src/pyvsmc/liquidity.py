@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
+from .swings import resolve_confirm_lag
+
 
 @dataclass(frozen=True, slots=True)
 class LiquidityResult:
@@ -51,6 +53,7 @@ def detect_liquidity(
     tie: str = "all",
     swing_high: npt.NDArray[np.bool_] | None = None,
     swing_low: npt.NDArray[np.bool_] | None = None,
+    confirm_lag: int | None = None,
 ) -> LiquidityResult:
     """Detect equal highs/lows and liquidity sweeps — vectorized.
 
@@ -62,11 +65,14 @@ def detect_liquidity(
         high, low, close: OHLC arrays (n,).
         equal_threshold: Fraction for equal detection (0.001=0.1%). If >1 interpreted as absolute.
         sweep_lookback: Lookback for sweep level.
-        window_size: Unused, kept for API symmetry (used when swings computed internally).
+        window_size: Swing window ``N`` used when swings are computed internally.
         tie: Passed to ``detect_swings`` when swings computed internally.
         swing_high: Optional precomputed swing_high mask. If supplied, must be
             supplied together with ``swing_low`` and will be used verbatim.
         swing_low: Optional precomputed swing_low mask.
+        confirm_lag: EQH/EQL flags are placed on the bar where the later swing
+            is confirmed (swing bar + lag). Defaults to ``window_size`` for
+            internal swings, ``0`` for injected masks.
 
     Returns:
         LiquidityResult
@@ -121,6 +127,7 @@ def detect_liquidity(
     equal_high[1:][valid_h] = eq_h[valid_h]
     equal_low[1:][valid_l] = eq_l[valid_l]
 
+    lag = resolve_confirm_lag(confirm_lag, window_size, injected=_swing_high_inj is not None)
     # Swing-based EQH/EQL: compare swing highs/lows
     # Composition: use injected swings if provided, else compute with tie
     if _swing_high_inj is not None and _swing_low_inj is not None:
@@ -147,8 +154,8 @@ def detect_liquidity(
             eq_sh = np.nan_to_num(eq_sh, nan=False)
         # mark true at later swing index where condition holds and both windows valid
         for k in range(1, sh_idx.size):
-            if valid_sh[k-1] and eq_sh[k-1]:
-                equal_swing_high[sh_idx[k]] = True
+            if valid_sh[k-1] and eq_sh[k-1] and sh_idx[k] + lag < n:
+                equal_swing_high[sh_idx[k] + lag] = True
     if sl_idx.size >= 2:
             sl_prices = lo[sl_idx]
             valid_sl = ~np.isnan(sl_prices[:-1]) & ~np.isnan(sl_prices[1:])
@@ -161,8 +168,8 @@ def detect_liquidity(
                     eq_sl = np.abs(sl_prices[1:]-sl_prices[:-1])/denom <= equal_threshold
                 eq_sl = np.nan_to_num(eq_sl, nan=False)
             for k in range(1, sl_idx.size):
-                if valid_sl[k-1] and eq_sl[k-1]:
-                    equal_swing_low[sl_idx[k]] = True
+                if valid_sl[k-1] and eq_sl[k-1] and sl_idx[k] + lag < n:
+                    equal_swing_low[sl_idx[k] + lag] = True
 
     # Sweep detection: rolling max/min of lookback (excluding current)
     # Use stride view for efficiency
