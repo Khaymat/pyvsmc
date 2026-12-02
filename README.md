@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-%3E%3D3.10-blue.svg)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![PyPI version](https://img.shields.io/badge/pypi-v0.3.7-orange.svg)](https://pypi.org/project/pyvsmc/)
-[![Tests](https://img.shields.io/badge/tests-92%20passed-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-125%20passed-brightgreen.svg)](#testing)
 [![Type Checked](https://img.shields.io/badge/mypy-strict-blue.svg)](#testing)
 [![Ruff](https://img.shields.io/badge/lint-ruff-red.svg)](https://github.com/astral-sh/ruff)
 
@@ -29,7 +29,8 @@ Architecture: NumPy for bulk transforms, Numba `njit(cache=True)` for stateful/f
 
 - **Correctness:** Strict `mypy`, NaN-aware, first-cross BOS, CE50/full/inverted tracking.
 - **Polars:** `pl.DataFrame.smc.*` + `add_smc_columns()`; `fvg`/`swings` have native `LazyFrame` expr, other modules fallback honest `collect()` (documented).
-- **Tested:** 92 tests covering empty, flat, NaN, dense gaps, mitigation, EQH/EQL, OTE, LazyFrame.
+- **No look-ahead:** swings are used only after confirmation (`confirm_lag`, default `window_size`); `tests/test_causality.py` checks output at bar `t` is unchanged when later bars are removed.
+- **Tested:** 125 tests covering empty, flat, NaN, dense gaps, mitigation, EQH/EQL, OTE, LazyFrame, causality.
 
 ---
 
@@ -130,16 +131,19 @@ Returns `FVGResult` with `bullish/bearish`, `bullish_upper/lower`, `ce_level`, `
 ### `detect_swings(high, low, window_size=2, tie="all")`
 `High[i]==max(window)`, `Low[i]==min(window)`. `tie="all"` (current default, legacy — every equal extremum), `"first"` (one deterministic per plateau, flat →0), `"strict"` (unique). Returns `SwingResult`.
 
-### `detect_structure(high, low, close, window_size=2, *, break_mode="close", tie="all", swing_high=None, swing_low=None)`
+### `detect_structure(high, low, close, window_size=2, *, break_mode="close", tie="all", swing_high=None, swing_low=None, confirm_lag=None)`
 `break_mode="close"|"wick"|"both"`, first-cross, `tie` forwarded when swings computed internally. If `swing_high`/`swing_low` supplied (both or neither, else `ValueError`), they are used verbatim and `window_size`/`tie` are ignored for swing generation.
+
+### Swing confirmation (`confirm_lag`)
+A fractal swing at bar `s` needs `window_size` bars to its right, so it is only known at bar `s + window_size`. `detect_structure`, `detect_zones` and `detect_liquidity` (EQH/EQL) use a swing from bar `s + max(1, confirm_lag)`. Default `confirm_lag=None` means `window_size` for internally detected swings and `0` for injected `swing_high`/`swing_low` masks. If you inject raw masks from `detect_swings`, pass `confirm_lag=window_size` to stay causal. Starting with the next release, signals for `window_size > 1` appear later than in `0.3.7` (which leaked future bars); `window_size=1` is unchanged.
 
 ### `detect_order_blocks(open_, high, low, close, *, lookback=10, zone_mode="full", compute_mitigation=False, tie="all", break_mode="close")`
 `zone_mode="full"|"body"|"mean_threshold"`, `tie` forwarded to structure/swings, `break_mode` forwarded. Returns `bullish_ob/bearish_ob`, `ob_high/low`, `mitigated/is_breaker`.
 
-### `detect_liquidity(high, low, close, *, equal_threshold=0.001, sweep_lookback=20, window_size=2, tie="all", swing_high=None, swing_low=None)`
+### `detect_liquidity(high, low, close, *, equal_threshold=0.001, sweep_lookback=20, window_size=2, tie="all", swing_high=None, swing_low=None, confirm_lag=None)`
 `tie` and optional `swing_high`/`swing_low` injection (both or neither). Returns `equal_high/low` + `equal_swing_high/low` (EQH/EQL), `sweep_high/low`.
 
-### `detect_zones(high, low, close, window_size=2, eq_threshold=0.02, tie="all", swing_high=None, swing_low=None)`
+### `detect_zones(high, low, close, window_size=2, eq_threshold=0.02, tie="all", swing_high=None, swing_low=None, confirm_lag=None)`
 `tie` and optional swing injection as above. Returns `premium/discount/equilibrium`, `range_high/low`, `ote_high/low/705`, `in_ote`.
 
 All have `*_polars` variants (`swings_polars`, `structure_polars` with `break_mode`/`tie`, `liquidity_polars`/`zones_polars` with `tie`, `order_blocks_polars` with `zone_mode`/`tie`/`break_mode`). `add_smc_columns` exposes `tie`, `structure_break_mode`, `ob_zone_mode`/`ob_tie` (defaults preserve `0.3.x`).
